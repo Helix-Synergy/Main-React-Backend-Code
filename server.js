@@ -71,17 +71,14 @@ app.use(cors(corsOptions));
 // --- GLOBAL BODY PARSERS ---
 // IMPORTANT: express.json() and express.urlencoded() MUST come BEFORE
 // any route definitions or other middleware that might consume the request body.
-app.use(express.json()); // Parses application/json bodies for ALL routes
+// PayPal signature validation requires the exact raw webhook bytes.
+// This route-specific parser must run before the global JSON parser.
+app.use("/api/payment/paypal-webhook", express.raw({ type: "application/json", limit: "1mb" }));
+app.use(express.json()); // Parses application/json bodies for ALL other routes
 app.use(express.urlencoded({ extended: true })); // Parses application/x-www-form-urlencoded bodies for ALL routes
 app.use(cookieParser()); // Parses cookies
 
-// --- MongoDB Connection (Using Mongoose) ---
-mongoose.connect(process.env.MONGO_URI)
-    .then(() => console.log('✅ MongoDB connected via Mongoose!'))
-    .catch(err => {
-        console.error('❌ MongoDB connection error:', err);
-        process.exit(1); // Exit process on DB connection failure
-    });
+// MongoDB connection and HTTP server startup are coordinated in startServer() below.
 
 // --- Route Middleware ---
 // Mount your core payment and source routes
@@ -109,10 +106,21 @@ io.on('connection', (socket) => {
     });
 });
 
-// --- Server Start ---
-server.listen(port, () => {
-    console.log(`🚀 Server running on port ${port}`);
-});
+// Start accepting requests only after MongoDB is ready.
+async function startServer() {
+    try {
+        if (!process.env.MONGO_URI) throw new Error("MONGO_URI is not configured");
+        await mongoose.connect(process.env.MONGO_URI);
+        console.log("✅ MongoDB connected via Mongoose!");
+        server.listen(port, () => {
+            console.log(`🚀 Server running on port ${port}`);
+        });
+    } catch (error) {
+        console.error("❌ Startup failed:", error.message);
+        process.exit(1);
+    }
+}
+startServer();
 
 // --- Graceful Shutdown ---
 process.on('SIGINT', async () => {
