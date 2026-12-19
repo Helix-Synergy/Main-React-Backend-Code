@@ -68,7 +68,7 @@ function getPlanPrice(type, category, planName) {
  */
 const initiatePayment = async (req, res) => {
     // This log should now show a parsed JSON object, not a buffer.
-    console.log("Backend: Received request body for initiatePayment:", req.body);
+    // Do not log complete registration payloads; they contain personal information.
 
     try {
         // Destructure all expected registration fields from the request body
@@ -84,9 +84,7 @@ const initiatePayment = async (req, res) => {
         // and attached its payload to req.sourceTokenPayload.
         const sourceSiteId = req.sourceTokenPayload ? req.sourceTokenPayload.sourceId : 'unknown_source';
         if (sourceSiteId === 'unknown_source') {
-            console.error("❌ Source token payload missing or invalid. Check authMiddleware application.");
-            // In a production scenario, you might want to return an error here
-            // return res.status(401).json({ message: "Unauthorized source or missing token." });
+            return res.status(401).json({ message: "Verified registration source is required." });
         }
 
         // Validate plan, type, category, and get the amount from your pricing model
@@ -190,7 +188,10 @@ const confirmPayment = async (req, res) => {
     // This is CRITICAL for security to ensure the request truly comes from PayPal.
     // It uses the raw request body, which is why `express.raw()` middleware is needed.
     const WEBHOOK_ID = process.env.PAYPAL_WEBHOOK_ID;
-    const WEBHOOK_SECRET = process.env.PAYPAL_WEBHOOK_SECRET; // This might not be needed for SDK verify but good to have
+    if (!WEBHOOK_ID) {
+        console.error("PAYPAL_WEBHOOK_ID is not configured");
+        return res.status(503).send("Webhook verification is not configured.");
+    }
 
     // Extract headers for verification
     const paypalTransmissionId = req.headers['paypal-transmission-id'];
@@ -207,8 +208,11 @@ const confirmPayment = async (req, res) => {
     try {
         // The raw body is needed for signature verification
         // Ensure `express.raw({type: 'application/json'})` is used in server.js before `express.json()`
-        const requestBodyString = req.body.toString(); 
-        const webhookEvent = JSON.parse(requestBodyString); // Parse it AFTER getting the raw string
+        if (!Buffer.isBuffer(req.body)) {
+            return res.status(400).send("Raw webhook body is required.");
+        }
+        const requestBodyString = req.body.toString("utf8");
+        const webhookEvent = JSON.parse(requestBodyString);
 
         // Verify the webhook signature using PayPal's SDK utility
         // This SDK method takes care of fetching certs, hashing, etc.
